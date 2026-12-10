@@ -1,4 +1,3 @@
-
 <!DOCTYPE html>
 <html lang="id">
 <head>
@@ -364,37 +363,160 @@ window.deletePatient=async id=>{
 $("searchPatient").oninput=()=>loadPatients().catch(fail);
 
 // TEMPAT TIDUR
-function roomOptions(){return ROOMS.map(r=>`<option>${r}</option>`).join("")}
-["ipRoom","bedRoom","transferRoom"].forEach(id=>$(id).innerHTML=roomOptions());
+// ===========================================
+function roomOptions(){
+ return ROOMS.map(r=>`<option value="${r}">${r}</option>`).join("");
+}
+["ipRoom","bedRoom","transferRoom"].forEach(id=>{
+ $(id).innerHTML=roomOptions();
+});
 async function loadBeds(){
  beds=await rows("beds");
- const html=beds.map(b=>`<div class="bed ${b.status==="occupied"?"occupied":""}">
- <b>${safe(b.room)} - Bed ${safe(b.bed_number)}</b><p class="${b.status==="occupied"?"busy":"available"}">${b.status==="occupied"?"Terisi":"Tersedia"}</p>
- ${b.status==="available"?`<button class="danger" onclick="deleteBed('${b.id}')">Hapus</button>`:""}
- </div>`).join("");
- $("bedList").innerHTML=html;
- $("dashboardBeds").innerHTML=ROOMS.map(r=>`<div class="bed"><b>${r}</b><p>${beds.filter(b=>b.room===r&&b.status==="available").length} tersedia / ${beds.filter(b=>b.room===r).length} total</p></div>`).join("");
- $("totalAvailable").textContent=beds.filter(b=>b.status==="available").length;
- updateBedOptions("ipRoom","ipBed");updateBedOptions("transferRoom","transferBed");
+ const html=beds.map(b=>`
+ <div class="bed ${String(b.status).toLowerCase()==="occupied"?"occupied":""}">
+  <b>${safe(b.room)} - Bed ${safe(b.bed_number)}</b>
+  <p class="${String(b.status).toLowerCase()==="occupied"?"busy":"available"}">
+   ${String(b.status).toLowerCase()==="occupied"?"Terisi":"Tersedia"}
+  </p>
+  ${String(b.status).toLowerCase()==="available"?
+   `<button class="danger" onclick="deleteBed('${b.id}')">Hapus</button>`:""}
+ </div>
+ `).join("");
+ $("bedList").innerHTML=html||"Belum ada bed.";
+ $("dashboardBeds").innerHTML=ROOMS.map(r=>`
+ <div class="bed">
+  <b>${safe(r)}</b>
+  <p>
+  ${beds.filter(b=>b.room===r&&String(b.status).toLowerCase()==="available").length}
+  tersedia /
+  ${beds.filter(b=>b.room===r).length} total
+  </p>
+ </div>
+ `).join("");
+ $("totalAvailable").textContent=
+ beds.filter(b=>String(b.status).toLowerCase()==="available").length;
+ updateBedOptions("ipRoom","ipBed");
+ updateBedOptions("transferRoom","transferBed");
 }
+// MEMPERBARUI PILIHAN BED
 function updateBedOptions(roomId,bedId){
  const room=$(roomId).value;
- $(bedId).innerHTML='<option value="">Pilih bed tersedia</option>'+beds.filter(b=>b.room===room&&b.status==="available").map(b=>`<option value="${b.id}">${safe(b.bed_number)}</option>`).join("");
+ const availableBeds=beds.filter(b=>
+  String(b.room).trim()===String(room).trim() &&
+  String(b.status).trim().toLowerCase()==="available"
+ );
+ $(bedId).innerHTML=
+ '<option value="">Pilih bed tersedia</option>'+
+ availableBeds.map(b=>`
+ <option value="${b.id}">
+ Bed ${safe(b.bed_number)}
+ </option>
+ `).join("");
 }
-$("ipRoom").onchange=()=>updateBedOptions("ipRoom","ipBed");
-$("transferRoom").onchange=()=>updateBedOptions("transferRoom","transferBed");
+// PERUBAHAN RUANGAN
+$("ipRoom").onchange=()=>{
+ updateBedOptions("ipRoom","ipBed");
+};
+$("transferRoom").onchange=()=>{
+ updateBedOptions("transferRoom","transferBed");
+};
+// TAMBAH BED
 $("bedForm").onsubmit=async e=>{
  e.preventDefault();
  try{
-  const {error}=await db.from("beds").insert({room:$("bedRoom").value,bed_number:$("bedNumber").value.trim(),status:"available"});
-  if(error)throw error;$("bedForm").reset();await loadBeds();alert("Bed ditambahkan.");
- }catch(e){fail(e)}
+  const room=$("bedRoom").value;
+  const number=$("bedNumber").value.trim();
+  const existing=beds.some(b=>
+   String(b.room)===String(room) &&
+   String(b.bed_number)===String(number)
+  );
+  if(existing){
+   throw Error("Nomor bed sudah digunakan pada ruangan tersebut.");
+  }
+  const {error}=await db.from("beds").insert({
+   room:room,
+   bed_number:number,
+   status:"available"
+  });
+  if(error)throw error;
+  $("bedForm").reset();
+  await loadBeds();
+  alert("Bed berhasil ditambahkan.");
+ }catch(e){
+  fail(e);
+ }
 };
+// HAPUS BED
 window.deleteBed=async id=>{
  if(!confirm("Hapus bed ini?"))return;
- try{const {error}=await db.from("beds").delete().eq("id",id).eq("status","available");if(error)throw error;await loadBeds()}catch(e){fail(e)}
+ try{
+  const {error}=await db.from("beds")
+   .delete()
+   .eq("id",id)
+   .eq("status","available");
+  if(error)throw error;
+  await loadBeds();
+  alert("Bed berhasil dihapus.");
+ }catch(e){
+  fail(e);
+ }
 };
-
+// ===========================================
+// RAWAT INAP -
+// ===========================================
+$("ipDate").value=today();
+$("ipForm").onsubmit=async e=>{
+ e.preventDefault();
+ try{
+  // Ambil ID bed dari dropdown
+  const selectedBedId=$("ipBed").value;
+  if(!selectedBedId){
+   throw Error("Silakan pilih bed terlebih dahulu.");
+  }
+  // Cari bed berdasarkan ID
+  const bed=beds.find(b=>
+   String(b.id)===String(selectedBedId)
+  );
+  if(!bed){
+   throw Error("Data bed tidak ditemukan. Silakan refresh halaman.");
+  }
+  // Periksa status bed
+  if(String(bed.status).trim().toLowerCase()!=="available"){
+   throw Error("Bed sudah terisi. Silakan pilih bed lainnya.");
+  }
+  // Simpan data rawat inap
+  const {error}=await db.from("admissions").insert({
+   patient_id:$("ipPatient").value,
+   admission_date:$("ipDate").value,
+   diagnosis:$("diagnosis").value,
+   attending_doctor:$("doctor").value,
+   responsible_nurse:$("nurse").value,
+   room:bed.room,
+   bed_id:bed.id,
+   status:"active"
+  });
+  if(error)throw error;
+  // Perbarui status bed
+  const result=await db.from("beds")
+   .update({status:"occupied"})
+   .eq("id",bed.id)
+   .eq("status","available")
+   .select();
+  if(result.error)throw result.error;
+  if(!result.data || result.data.length===0){
+   throw Error("Status bed gagal diperbarui. Periksa kembali database.");
+  }
+  // Kosongkan formulir
+  $("ipForm").reset();
+  $("ipDate").value=today();
+  // Muat ulang seluruh data
+  await refreshAll();
+  alert("Data rawat inap berhasil disimpan!");
+ }catch(e){
+  console.error("Error Rawat Inap:",e);
+  alert("Gagal menyimpan rawat inap: "+e.message);
+ }
+};
 // RAWAT JALAN
 $("opDate").value=today();
 $("opForm").onsubmit=async e=>{
